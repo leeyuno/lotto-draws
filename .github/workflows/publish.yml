@@ -1,0 +1,55 @@
+# Validates draws.csv and publishes it to GitHub Pages.
+# A file that fails validation is never published: the app keeps the last good copy.
+name: publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate draws.csv (only new rounds may be appended)
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+             && git cat-file -e "$BEFORE:draws.csv" 2>/dev/null; then
+            git show "$BEFORE:draws.csv" > "$RUNNER_TEMP/base.csv"
+            python3 scripts/validate.py draws.csv --base "$RUNNER_TEMP/base.csv"
+          else
+            python3 scripts/validate.py draws.csv
+          fi
+      - name: Build site
+        run: |
+          mkdir -p _site
+          cp draws.csv _site/
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
